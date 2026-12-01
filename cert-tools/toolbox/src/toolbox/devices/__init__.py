@@ -5,6 +5,7 @@ import logging
 import os
 import posixpath
 import shlex
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 
@@ -48,6 +49,13 @@ class Device(ABC):
         """Execute a command on the device."""
         raise NotImplementedError
 
+    @abstractmethod
+    def put(
+        self, file_paths: Iterable[str], dest_dir: str, **kwargs
+    ) -> Result:  # pragma: no cover
+        """Copy local files into a directory on the device."""
+        raise NotImplementedError
+
     def write_remote_file(self, path: str, contents: str, hide: bool = True) -> Result:
         """Write contents to a root-owned file on the device."""
         return self.run(
@@ -70,6 +78,22 @@ class LocalHost(Device):
             return Context().run(command, warn=True, **kwargs)
         except (Failure, ThreadException, OSError) as error:
             return Result(exited=255, stderr=str(error))
+
+    def put(self, file_paths: Iterable[str], dest_dir: str, **kwargs) -> Result:
+        """Copy files to a directory on the local machine.
+
+        :param file_paths: List of local file paths to copy.
+        :param dest_dir: Destination directory on the local machine, created if missing.
+        :return: Result object indicating success or failure of the copy operation.
+        """
+        file_paths = list(file_paths)
+        command = f"put {' '.join(file_paths)} to {dest_dir}"
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+            copies = [shutil.copy(path, dest_dir) for path in file_paths]
+        except OSError as error:
+            return Result(command=command, exited=255, stderr=str(error))
+        return Result(command=command, stdout="\n".join(copies), exited=0)
 
 
 class RemoteHost(Device):
@@ -111,30 +135,30 @@ class RemoteHost(Device):
             except (SSHException, Failure, ThreadException, OSError) as error:
                 return Result(command=command, exited=255, stderr=repr(error))
 
-    def put(self, local_paths: Iterable[str], remote_dir: str, **kwargs) -> Result:
+    def put(self, file_paths: Iterable[str], dest_dir: str, **kwargs) -> Result:
         """Copy files to a directory on the remote host over an SSH connection.
 
-        :param local_paths: Paths to the local files to copy.
-        :param remote_dir: Remote directory to copy the files into, created if missing.
+        :param file_paths: Paths to the local files to copy.
+        :param dest_dir: Remote directory to copy the files into, created if missing.
         :return: Result object containing the outcome of the file transfer operation.
         """
-        local_paths = list(local_paths)
-        command = f"put {' '.join(local_paths)} to {remote_dir}"
+        file_paths = list(file_paths)
+        command = f"put {' '.join(file_paths)} to {dest_dir}"
         logger.debug(command)
         with self.create_connection() as connection:
             try:
                 mkdir = connection.run(
-                    self._process(["mkdir", "-p", remote_dir]), warn=True, hide=True
+                    self._process(["mkdir", "-p", dest_dir]), warn=True, hide=True
                 )
                 if mkdir.failed:
                     return mkdir
                 remotes = [
                     connection.put(
-                        local_path,
-                        posixpath.join(remote_dir, os.path.basename(local_path)),
+                        path,
+                        posixpath.join(dest_dir, os.path.basename(path)),
                         **kwargs,
                     ).remote
-                    for local_path in local_paths
+                    for path in file_paths
                 ]
                 return Result(command=command, stdout="\n".join(remotes), exited=0)
             except (SSHException, Failure, ThreadException, OSError) as error:

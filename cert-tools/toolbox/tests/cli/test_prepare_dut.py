@@ -39,10 +39,10 @@ def test_copies_scriptlets_from_environment_paths(
     cli.main()
 
     device.put.assert_called_once_with(
-        local_paths=[
+        file_paths=[
             os.path.join(scriptlets_dir, name) for name in cli.DEVICE_SCRIPTLETS
         ],
-        remote_dir=".scriptlets",
+        dest_dir=".scriptlets",
     )
     assert ".scriptlets/retry" in capsys.readouterr().out
 
@@ -53,9 +53,9 @@ def test_arguments_override_environment(device, environment, monkeypatch, tmp_pa
 
     run(monkeypatch, "--local-path", str(other_dir), "--remote-path", "tools")
 
-    local_paths = device.put.call_args.kwargs["local_paths"]
-    assert all(path.startswith(str(other_dir)) for path in local_paths)
-    assert device.put.call_args.kwargs["remote_dir"] == "tools"
+    file_paths = device.put.call_args.kwargs["file_paths"]
+    assert all(path.startswith(str(other_dir)) for path in file_paths)
+    assert device.put.call_args.kwargs["dest_dir"] == "tools"
 
 
 @pytest.mark.parametrize(

@@ -3,6 +3,7 @@
 import os
 from argparse import ArgumentParser
 
+from toolbox.devices import Device
 from toolbox.devices.lab import LabDevice
 
 DEVICE_SCRIPTLETS = (
@@ -13,24 +14,23 @@ DEVICE_SCRIPTLETS = (
 )
 
 
-def put_scriptlets(device: LabDevice, local_path: str, remote_path: str):
+def put_scriptlets(device: Device, local_path: str, remote_path: str):
     """Copy scriptlets to the device under test.
 
-    :param device: LabDevice instance representing the device under test.
+    :param device: Device to copy the scriptlets to.
     :param local_path: Path to the local directory containing scriptlets to copy.
     :param remote_path: Path on the remote device where scriptlets will be copied.
     """
     print(f"Copying scriptlets to {device.host}:{remote_path}...")
     result = device.put(
-        local_paths=[os.path.join(local_path, name) for name in DEVICE_SCRIPTLETS],
-        remote_dir=remote_path,
+        file_paths=[os.path.join(local_path, name) for name in DEVICE_SCRIPTLETS],
+        dest_dir=remote_path,
     )
     if result.failed:
         raise SystemExit(
             f"ERROR: could not copy scriptlets to {device.host}: "
             f"{result.stderr.strip()}"
         )
-    print(result.stdout)
 
 
 def main():

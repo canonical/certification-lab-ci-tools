@@ -15,3 +15,6 @@ class TrivialDevice(Device):
 
     def run(self, command, **kwargs):
         """Minimal run implementation that will be mocked in tests."""
+
+    def put(self, file_paths, dest_dir, **kwargs):
+        """Minimal put implementation that will be mocked in tests."""
