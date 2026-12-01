@@ -13,20 +13,6 @@ DEVICE_SCRIPTLETS = (
 )
 
 
-def ensure_remote_dir(device: LabDevice, remote_path: str):
-    """Ensure that the specified directory exists on the remote device.
-
-    :param device: LabDevice instance representing the device under test.
-    :param remote_path: Path on the remote device to ensure existence.
-    """
-    result = device.run(["mkdir", "-p", remote_path], hide=True)
-    if result.failed:
-        raise SystemExit(
-            f"ERROR: could not create directory '{remote_path}' on {device.host}: "
-            f"{result.stderr.strip()}"
-        )
-
-
 def put_scriptlets(device: LabDevice, local_path: str, remote_path: str):
     """Copy scriptlets to the device under test.
 
@@ -34,7 +20,6 @@ def put_scriptlets(device: LabDevice, local_path: str, remote_path: str):
     :param local_path: Path to the local directory containing scriptlets to copy.
     :param remote_path: Path on the remote device where scriptlets will be copied.
     """
-    ensure_remote_dir(device, remote_path)
     print(f"Copying scriptlets to {device.host}:{remote_path}...")
     result = device.put(
         local_paths=[os.path.join(local_path, name) for name in DEVICE_SCRIPTLETS],

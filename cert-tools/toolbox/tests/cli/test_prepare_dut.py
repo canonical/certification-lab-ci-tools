@@ -16,7 +16,6 @@ def scriptlets_dir(tmp_path):
 @pytest.fixture
 def device(mocker):
     device = mocker.Mock(host="dut")
-    device.run.return_value = Result(exited=0)
     device.put.return_value = Result(stdout=".scriptlets/retry", exited=0)
     mocker.patch.object(cli, "LabDevice", return_value=device)
     return device
@@ -39,7 +38,6 @@ def test_copies_scriptlets_from_environment_paths(
 ):
     cli.main()
 
-    device.run.assert_called_once_with(["mkdir", "-p", ".scriptlets"], hide=True)
     device.put.assert_called_once_with(
         local_paths=[
             os.path.join(scriptlets_dir, name) for name in cli.DEVICE_SCRIPTLETS
@@ -55,20 +53,9 @@ def test_arguments_override_environment(device, environment, monkeypatch, tmp_pa
 
     run(monkeypatch, "--local-path", str(other_dir), "--remote-path", "tools")
 
-    device.run.assert_called_once_with(["mkdir", "-p", "tools"], hide=True)
     local_paths = device.put.call_args.kwargs["local_paths"]
     assert all(path.startswith(str(other_dir)) for path in local_paths)
     assert device.put.call_args.kwargs["remote_dir"] == "tools"
-
-
-def test_directory_is_created_before_copying(device, environment, mocker):
-    manager = mocker.Mock()
-    manager.attach_mock(device.run, "run")
-    manager.attach_mock(device.put, "put")
-
-    cli.main()
-
-    assert [call[0] for call in manager.mock_calls] == ["run", "put"]
 
 
 @pytest.mark.parametrize(
@@ -103,15 +90,6 @@ def test_missing_device_is_fatal(environment, mocker):
 
     with pytest.raises(SystemExit, match="DEVICE_IP is not set"):
         cli.main()
-
-
-def test_directory_creation_failure_does_not_copy(device, environment):
-    device.run.return_value = Result(exited=1, stderr="Permission denied\n")
-
-    with pytest.raises(SystemExit, match="could not create.*Permission denied"):
-        cli.main()
-
-    device.put.assert_not_called()
 
 
 def test_copy_failure_is_fatal(device, environment):

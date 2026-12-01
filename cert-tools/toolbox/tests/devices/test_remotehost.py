@@ -134,11 +134,32 @@ class TestRemoteHostPut:
         connection = mocker.MagicMock(spec=Connection)
         connection.__enter__.return_value = connection
         connection.__exit__.return_value = False
+        connection.run.return_value = Result(exited=0)
         connection.put.side_effect = lambda local, remote, **kwargs: mocker.Mock(
             remote=remote
         )
         mocker.patch.object(RemoteHost, "create_connection", return_value=connection)
         return connection
+
+    def test_creates_remote_dir_before_copying(self, connection):
+        """The remote directory is created over the same connection first."""
+        RemoteHost("example.com").put(["/local/retry"], "my tools")
+
+        calls = [c[0] for c in connection.mock_calls if c[0] in ("run", "put")]
+        assert calls == ["run", "put"]
+        assert connection.run.call_args.args == ("mkdir -p 'my tools'",)
+
+    def test_directory_creation_failure_skips_copy(self, connection):
+        """Nothing is copied when the remote directory cannot be created."""
+        connection.run.return_value = Result(
+            exited=1, stderr="mkdir: cannot create directory: Permission denied"
+        )
+
+        result = RemoteHost("example.com").put(["/local/retry"], "/root/tools")
+
+        assert result.failed
+        assert "Permission denied" in result.stderr
+        connection.put.assert_not_called()
 
     def test_copies_files_into_remote_dir_over_one_connection(self, connection):
         """Every file lands in the remote directory under its own name."""

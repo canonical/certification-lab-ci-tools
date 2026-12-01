@@ -115,7 +115,7 @@ class RemoteHost(Device):
         """Copy files to a directory on the remote host over an SSH connection.
 
         :param local_paths: Paths to the local files to copy.
-        :param remote_dir: Existing remote directory to copy the files into.
+        :param remote_dir: Remote directory to copy the files into, created if missing.
         :return: Result object containing the outcome of the file transfer operation.
         """
         local_paths = list(local_paths)
@@ -123,6 +123,11 @@ class RemoteHost(Device):
         logger.debug(command)
         with self.create_connection() as connection:
             try:
+                mkdir = connection.run(
+                    self._process(["mkdir", "-p", remote_dir]), warn=True, hide=True
+                )
+                if mkdir.failed:
+                    return mkdir
                 remotes = [
                     connection.put(
                         local_path,
@@ -132,5 +137,5 @@ class RemoteHost(Device):
                     for local_path in local_paths
                 ]
                 return Result(command=command, stdout="\n".join(remotes), exited=0)
-            except (SSHException, OSError) as error:
+            except (SSHException, Failure, ThreadException, OSError) as error:
                 return Result(command=command, exited=255, stderr=str(error))
