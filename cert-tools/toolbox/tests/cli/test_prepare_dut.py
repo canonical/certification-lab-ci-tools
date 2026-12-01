@@ -44,7 +44,7 @@ def test_copies_scriptlets_from_environment_paths(
         ],
         dest_dir=".scriptlets",
     )
-    assert ".scriptlets/retry" in capsys.readouterr().out
+    assert "Copying scriptlets to dut:.scriptlets" in capsys.readouterr().out
 
 
 def test_arguments_override_environment(device, environment, monkeypatch, tmp_path):
