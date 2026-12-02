@@ -48,3 +48,32 @@ class TestLocalHostRun:
 
         assert result.exited == 255
         assert "Command exited with status 1" in result.stderr
+
+
+class TestLocalHostPut:
+    """Tests for LocalHost.put() method."""
+
+    def test_copies_files_into_created_dir_keeping_mode(self, tmp_path):
+        """Files land in a newly created directory, still executable."""
+        source = tmp_path / "retry"
+        source.write_text("#!/bin/sh\n")
+        source.chmod(0o755)
+        destination = tmp_path / "nested" / ".scriptlets"
+
+        result = LocalHost().put([str(source)], str(destination))
+
+        copy = destination / "retry"
+        assert result.ok
+        assert result.stdout == str(copy)
+        assert copy.read_text() == "#!/bin/sh\n"
+        assert copy.stat().st_mode & 0o777 == 0o755
+
+    def test_missing_file_returns_failed_result(self, tmp_path):
+        """A missing source file is reported by name."""
+        missing = tmp_path / "missing"
+
+        result = LocalHost().put([str(missing)], str(tmp_path / "out"))
+
+        assert result.failed
+        assert result.exited == 255
+        assert str(missing) in result.stderr
