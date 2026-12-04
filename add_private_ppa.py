@@ -241,6 +241,8 @@ def add_ppa_key_gpg(key: str) -> str:
         # Import the key into the keyring
         cmd_dearmor = [
             "gpg",
+            "--batch",
+            "--yes",
             "--dearmor",
             "--output",
             keyring_file,
