@@ -233,8 +233,9 @@ def main():
     )
     debs = device.interfaces[DebInterface]
     device.interfaces[RebootInterface].reboot()
+    reboot_retries = int(os.getenv("ADD_KERNEL_PPA_REBOOT_RETRIES", "19"))
     if not device.interfaces[SystemStatusInterface].wait_for_status(
-        allowed={"degraded"}, policy=Linear(times=19, delay=10)
+        allowed={"degraded"}, policy=Linear(times=reboot_retries, delay=10)
     ):
         raise SystemExit("ERROR: device did not return after reboot")
 

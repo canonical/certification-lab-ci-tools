@@ -234,6 +234,29 @@ def test_main_updates_and_installs_kernel_from_private_ppa(
     debs.install.assert_called_once_with(["linux-image-test"])
 
 
+@pytest.mark.parametrize(
+    "env_value, expected_times",
+    [(None, 19), ("40", 40)],
+)
+def test_main_reboot_retries_from_environment(
+    mocker, monkeypatch, main_device, env_value, expected_times
+):
+    """The post-reboot wait defaults to 19 retries and can be overridden."""
+    monkeypatch.setenv("SOURCE_PACKAGE_DATA", "cert-package-data-proposed2")
+    monkeypatch.setenv("CONCRETE_KERNEL", "linux-nvidia-64k-hwe-24.04")
+    if env_value is None:
+        monkeypatch.delenv("ADD_KERNEL_PPA_REBOOT_RETRIES", raising=False)
+    else:
+        monkeypatch.setenv("ADD_KERNEL_PPA_REBOOT_RETRIES", env_value)
+    mocker.patch.object(add_kernel_ppa, "enable_ppa")
+
+    add_kernel_ppa.main()
+
+    status = main_device.interfaces[add_kernel_ppa.SystemStatusInterface]
+    policy = status.wait_for_status.call_args.kwargs["policy"]
+    assert (policy.times, policy.delay) == (expected_times, 10)
+
+
 @pytest.mark.parametrize("exited", [0, 100])
 def test_main_passes_lock_timeout_to_apt_get(mocker, monkeypatch, main_device, exited):
     monkeypatch.setenv("SOURCE_PACKAGE_DATA", "cert-package-data")
