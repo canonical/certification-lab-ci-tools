@@ -688,10 +688,14 @@ class TestInstall:
                 "id": "123",
                 "status": "Error",
                 "summary": "Install checkbox",
+                "err": "cannot run the configure hook",
             },
         )
 
-        with pytest.raises(SnapInstallError, match="incomplete"):
+        with pytest.raises(
+            SnapInstallError,
+            match="incomplete: Error: Install checkbox\ncannot run the configure hook",
+        ):
             device.interfaces[SnapInterface].install("checkbox")
 
     def test_install_with_custom_policy(self, mocker):
