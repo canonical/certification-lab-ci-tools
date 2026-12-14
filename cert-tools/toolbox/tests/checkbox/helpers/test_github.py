@@ -162,6 +162,15 @@ class TestCheckboxVersionHelper:
         assert commit == "def456"
         mock_repo.compare.assert_called_once_with("v3.5.0", "main")
 
+    def test_get_commit_for_version_exact_release(self):
+        helper = CheckboxVersionHelper()
+        helper.repo.get_tags.return_value = [Tag("v8.3.0"), Tag("v8.2.0")]
+        helper.repo.get_commit.return_value = Commit("2abcb5ce5")
+
+        assert helper.get_commit_for_version("8.3.0", "22") == "2abcb5ce5"
+        helper.repo.get_commit.assert_called_once_with("v8.3.0")
+        helper.repo.compare.assert_not_called()
+
     def test_get_commit_for_version_no_offset(self, mocker):
         """Test getting commit with no dev offset."""
         tags = [Tag("v4.0.0"), Tag("v3.5.0")]

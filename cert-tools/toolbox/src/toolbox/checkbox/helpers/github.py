@@ -68,7 +68,9 @@ class CheckboxVersionHelper:
     def get_commit_for_version(self, version: str, os_version: str):
         """Resolve a Checkbox version to its corresponding commit SHA."""
         release, offset = self.get_release_and_offset(version)
-        tags = self.get_tags()
+        tags = list(self.get_tags())
+        if Version(version) == release and release in tags:
+            return self.repo.get_commit(f"v{release}").sha
         previous = self.get_previous_tag(tags, release)
         if not previous:
             raise ValueError(
