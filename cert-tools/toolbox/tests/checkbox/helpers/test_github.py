@@ -18,6 +18,16 @@ class Commit(NamedTuple):
     """Simple commit object for testing."""
 
     sha: str
+    parents: tuple = ()
+
+
+def linear(*shas, base="base"):
+    """Build a linear history of commits on top of `base`, oldest first."""
+    commits, parent = [], Commit(base)
+    for sha in shas:
+        parent = Commit(sha, (parent,))
+        commits.append(parent)
+    return commits
 
 
 class TestCheckboxVersionHelper:
@@ -134,7 +144,7 @@ class TestCheckboxVersionHelper:
     def test_get_commit_for_version_success(self, mocker):
         """Test successfully getting commit for a version."""
         tags = [Tag("v4.0.0"), Tag("v3.5.0")]
-        commits = [Commit("abc123"), Commit("def456"), Commit("ghi789")]
+        commits = linear("abc123", "def456", "ghi789", base="v3.5.0")
 
         mock_comparison = mocker.Mock()
         mock_comparison.commits = commits
@@ -146,23 +156,19 @@ class TestCheckboxVersionHelper:
         helper = CheckboxVersionHelper()
         helper.repo = mock_repo
 
-        # Test version 3.6.0.dev2 (should use tag v3.5.0 and offset 2)
+        # Test version 3.6.0.dev2: 2nd commit after tag v3.5.0
         commit = helper.get_commit_for_version("3.6.0.dev2", "22")
 
-        assert commit == "ghi789"
-        mock_repo.compare.assert_called_once_with("v3.5.0~1", "main")
+        assert commit == "def456"
+        mock_repo.compare.assert_called_once_with("v3.5.0", "main")
 
     def test_get_commit_for_version_no_offset(self, mocker):
         """Test getting commit with no dev offset."""
         tags = [Tag("v4.0.0"), Tag("v3.5.0")]
-        commits = [Commit("abc123")]
-
-        mock_comparison = mocker.Mock()
-        mock_comparison.commits = commits
 
         mock_repo = mocker.Mock()
         mock_repo.get_tags.return_value = tags
-        mock_repo.compare.return_value = mock_comparison
+        mock_repo.get_commit.return_value = Commit("abc123")
 
         helper = CheckboxVersionHelper()
         helper.repo = mock_repo
@@ -170,7 +176,8 @@ class TestCheckboxVersionHelper:
         commit = helper.get_commit_for_version("3.6.0", "22")
 
         assert commit == "abc123"
-        mock_repo.compare.assert_called_once_with("v3.5.0~1", "main")
+        mock_repo.get_commit.assert_called_once_with("v3.5.0")
+        mock_repo.compare.assert_not_called()
 
     def test_get_commit_for_version_no_previous_tag(self, mocker):
         """Test getting commit when no previous tag exists."""
@@ -190,15 +197,39 @@ class TestCheckboxVersionHelper:
         """Test isolated Checkbox versions use their release branch."""
         mock_repo = mocker.Mock()
         mock_repo.get_tags.return_value = [Tag("v4.0.0"), Tag("v3.5.0")]
-        mock_repo.compare.return_value.commits = [Commit("abc123")]
+        # The tag lives on main, so a diverged release branch only lists
+        # its own commits after the merge base (e.g. 8.3.1.dev2 on release/16)
+        mock_repo.compare.return_value.commits = linear("abc123", "def456")
 
         helper = CheckboxVersionHelper()
         helper.repo = mock_repo
 
-        assert helper.get_commit_for_version("3.6.0", checkbox_major) == "abc123"
-        mock_repo.compare.assert_called_once_with(
-            "v3.5.0~1", f"release/{checkbox_major}"
-        )
+        assert helper.get_commit_for_version("3.6.0.dev2", checkbox_major) == "def456"
+        mock_repo.compare.assert_called_once_with("v3.5.0", f"release/{checkbox_major}")
+
+    def test_find_commit_with_count_merged_branch(self):
+        """Commits merged from another branch count towards devN only after
+        the merge, regardless of their position in the comparison."""
+        tag = Commit("tag")
+        a = Commit("a", (tag,))
+        side1 = Commit("side1", (Commit("old"),))
+        side2 = Commit("side2", (side1,))
+        b = Commit("b", (a,))
+        merge = Commit("merge", (b, side2))
+        c = Commit("c", (merge,))
+        # comparison order is by date, interleaving both branches
+        commits = [a, side1, side2, b, merge, c]
+
+        find = CheckboxVersionHelper.find_commit_with_count
+        assert find(commits, 1) == "a"
+        assert find(commits, 2) == "b"
+        assert find(commits, 5) == "merge"
+        assert find(commits, 6) == "c"
+
+    def test_find_commit_with_count_not_found(self):
+        """Test a dev offset beyond the branch head raises an error."""
+        with pytest.raises(ValueError, match="No commit found 3 commits"):
+            CheckboxVersionHelper.find_commit_with_count(linear("a", "b"), 3)
 
     def test_init_creates_repo(self, mocker):
         """Test that __init__ creates a GitHub repo object."""

@@ -74,6 +74,44 @@ class CheckboxVersionHelper:
             raise ValueError(
                 f"Unable to locate a previous tag for the version: {release}"
             )
+        if offset == 0:
+            return self.repo.get_commit(f"v{previous}").sha
         release_branch = self.get_release_branch(os_version)
-        comparison = self.repo.compare(f"v{previous}~1", release_branch)
-        return comparison.commits[offset].sha
+        comparison = self.repo.compare(f"v{previous}", release_branch)
+        return self.find_commit_with_count(comparison.commits, offset)
+
+    @staticmethod
+    def find_commit_with_count(commits: Iterable, count: int) -> str:
+        """Find the branch commit X for which `git rev-list --count tag..X`
+        equals `count`, given the commits of a tag...branch comparison.
+
+        devN is that count (see Checkbox's tools/release/get_version.py),
+        not a position in the comparison: the tag is always taken from main,
+        so it may not be an ancestor of a release branch, and merged branches
+        interleave their commits by date. Walk the first-parent chain from
+        the branch head and count each candidate's ancestors instead.
+        """
+        parents = {c.sha: [p.sha for p in c.parents] for c in commits}
+        merged = {p for ps in parents.values() for p in ps}
+        heads = [sha for sha in parents if sha not in merged]
+        if len(heads) != 1:
+            raise ValueError(f"Expected a single branch head, found: {heads}")
+
+        def ancestor_count(sha: str) -> int:
+            seen, stack = set(), [sha]
+            while stack:
+                current = stack.pop()
+                if current in parents and current not in seen:
+                    seen.add(current)
+                    stack.extend(parents[current])
+            return len(seen)
+
+        candidate = heads[0]
+        while candidate in parents:
+            found = ancestor_count(candidate)
+            if found == count:
+                return candidate
+            if found < count:
+                break
+            candidate = parents[candidate][0] if parents[candidate] else None
+        raise ValueError(f"No commit found {count} commits after the tag")
