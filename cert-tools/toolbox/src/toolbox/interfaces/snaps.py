@@ -147,5 +147,6 @@ class SnapInterface(
             )
         if not snap_change["status"] == "Done":
             raise SnapInstallError(
-                f"Snap change {snap_change_id} incomplete: {snap_change['status']}"
+                f"Snap change {snap_change_id} incomplete: {snap_change['status']}: "
+                f"{snap_change['summary']}\n{snap_change.get('err')}"
             )
