@@ -769,6 +769,77 @@ class TestCheckboxSnapsInstaller:
         # Should configure frontend as agent for legacy interface
         mock_configure_agent.assert_called_once_with(frontends[0])
 
+    def test_install_continues_after_transient_snapd_failure(self, mocker):
+        """A busy socket after connections must not prevent controller installation."""
+        device = TrivialDevice(
+            interfaces=[
+                SnapdAPIClient(),
+                RebootInterface(),
+                SystemStatusInterface(),
+                SnapInterface(),
+            ]
+        )
+        snapd = device.interfaces[SnapdAPIClient]
+        init_get = mocker.patch.object(
+            snapd,
+            "get",
+            side_effect=[
+                {"architecture": "armhf", "store": None},
+                [{"store": "branded"}],
+            ],
+        )
+        runtime = SnapSpecifier(
+            name="checkbox16", channel=Channel.from_string("latest/stable")
+        )
+        mocker.patch(
+            "toolbox.checkbox.installers.snaps.CheckboxRuntimeHelper"
+        ).return_value.determine_checkbox_runtime.return_value = runtime
+        frontends = [
+            SnapSpecifier(name="checkbox", channel=Channel.from_string("16/stable"))
+        ]
+        installer = CheckboxSnapsInstaller(
+            device, TrivialDevice(), frontends, mocker.Mock()
+        )
+        mocker.stop(init_get)
+        mocker.patch("toolbox.interfaces.snapd.sleep")
+        for method in ("install_runtime", "install_frontends", "perform_connections"):
+            mocker.patch.object(installer, method)
+        mocker.patch.object(installer, "check_service")
+        mocker.patch.object(installer, "get_version", return_value="1.0")
+        install_controller = mocker.patch.object(
+            installer, "install_from_source_on_agent"
+        )
+        device.run = mocker.Mock(
+            side_effect=[
+                Result(stdout="", stderr="", exited=0),
+                Result(
+                    stdout="HTTP/1.1 200 OK\nContent-Type: application/json\n\n"
+                    '{"result": [{"name": "checkbox16"}]}',
+                    exited=0,
+                ),
+                Result(stdout="", exited=0),  # snap install
+                Result(stdout="", exited=0),  # agent settings and start
+                Result(stdout="", exited=0),
+                Result(stdout="", exited=0),
+            ]
+        )
+
+        installer.install()
+
+        calls = [call.args[0] for call in device.run.call_args_list]
+        assert calls[:2] == [["nc", "-q", "1", "-U", "/run/snapd.socket"]] * 2
+        assert calls[2] == [
+            "sudo",
+            "snap",
+            "install",
+            "--no-wait",
+            "checkbox16",
+            "--channel=latest/stable",
+            "--devmode",
+        ]
+        assert calls[-1] == ["sudo", "snap", "start", "--enable", "checkbox"]
+        install_controller.assert_called_once_with("1.0")
+
     def test_install_on_device(self, mocker):
         """Test install_on_device orchestrates all installation steps."""
         device = TrivialDevice(

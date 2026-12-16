@@ -47,8 +47,9 @@ class SnapInterface(
 
     def get_changes(self) -> dict:
         """Get all snap changes from the device."""
+        # The caller already polls and retries failures while waiting for changes.
         return self.device.interfaces[SnapdAPIClient].get(
-            endpoint="changes", params={"select": "all"}, timeout=30
+            endpoint="changes", params={"select": "all"}, timeout=30, retry_delays=()
         )
 
     def get_change(self, id: str) -> dict:

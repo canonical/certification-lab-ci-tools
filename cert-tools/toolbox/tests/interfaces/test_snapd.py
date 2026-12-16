@@ -2,9 +2,15 @@
 
 import pytest
 from invoke import Result
+from paramiko.ssh_exception import SSHException
 
 from tests.devices.trivial import TrivialDevice
-from toolbox.interfaces.snapd import SnapdAPIClient, SnapdAPIError
+from toolbox.interfaces.snapd import (
+    SNAPD_REQUEST_TIMEOUT,
+    SNAPD_RETRY_DELAYS,
+    SnapdAPIClient,
+    SnapdAPIError,
+)
 
 
 class TestRequests:
@@ -268,6 +274,10 @@ class TestResponses:
 class TestGet:
     """Tests for SnapdAPIClient.get() method."""
 
+    @pytest.fixture(autouse=True)
+    def no_retry_sleep(self, mocker):
+        return mocker.patch("toolbox.interfaces.snapd.sleep")
+
     def test_get_json_response(self, mocker):
         """Test get() with a JSON response."""
         device = TrivialDevice(interfaces=[SnapdAPIClient()])
@@ -280,6 +290,72 @@ class TestGet:
         device.run.assert_called_once()
         call_args = device.run.call_args
         assert call_args[0][0] == ["nc", "-q", "1", "-U", "/run/snapd.socket"]
+        assert call_args.kwargs["timeout"] == SNAPD_REQUEST_TIMEOUT
+
+    def test_get_retries_and_resends_request(self, mocker, no_retry_sleep):
+        device = TrivialDevice(interfaces=[SnapdAPIClient()])
+        responses = iter(
+            [
+                Result(stdout="", stderr="", exited=0),
+                Result(stdout="", stderr="socket busy", exited=1),
+                Result(
+                    stdout="HTTP/1.1 200 OK\nContent-Type: application/json\n\n"
+                    '{"result": []}',
+                    exited=0,
+                ),
+            ]
+        )
+        requests = []
+
+        def run(command, **kwargs):
+            requests.append((kwargs["in_stream"].read(), kwargs["timeout"]))
+            return next(responses)
+
+        device.run = mocker.Mock(side_effect=run)
+        result = device.interfaces[SnapdAPIClient].get(
+            "snaps", {"snaps": ["checkbox16"]}, timeout=45
+        )
+
+        assert result == []  # An empty result is a successful response.
+        expected_request = (
+            "GET /v2/snaps?snaps=checkbox16 HTTP/1.1\r\n"
+            "Host: snapd.socket\r\nConnection: close\r\n\r\n"
+        )
+        assert requests == [(expected_request, 45)] * 3
+        assert no_retry_sleep.call_args_list == [mocker.call(2), mocker.call(4)]
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            Result(stdout="partial response", stderr="connection dropped", exited=1),
+            Result(stdout="", stderr="CommandTimedOut(...)", exited=255),
+            EOFError("SSH connection closed"),
+        ],
+    )
+    def test_get_retries_transport_failure(self, mocker, no_retry_sleep, failure):
+        device = TrivialDevice(interfaces=[SnapdAPIClient()])
+        response = Result(
+            stdout="HTTP/1.1 200 OK\nContent-Type: application/json\n\n"
+            '{"result": {"name": "checkbox16"}}',
+            exited=0,
+        )
+        device.run = mocker.Mock(side_effect=[failure, response])
+
+        assert device.interfaces[SnapdAPIClient].get("snaps") == {"name": "checkbox16"}
+        assert device.run.call_count == 2
+        no_retry_sleep.assert_called_once_with(SNAPD_RETRY_DELAYS[0])
+
+    def test_get_exception_exhausts_retries(self, mocker, no_retry_sleep):
+        device = TrivialDevice(interfaces=[SnapdAPIClient()])
+        device.run = mocker.Mock(side_effect=SSHException("connection dropped"))
+
+        with pytest.raises(SnapdAPIError, match="connection dropped"):
+            device.interfaces[SnapdAPIClient].get("snaps")
+
+        assert device.run.call_count == len(SNAPD_RETRY_DELAYS) + 1
+        assert no_retry_sleep.call_args_list == [
+            mocker.call(delay) for delay in SNAPD_RETRY_DELAYS
+        ]
 
     def test_get_with_parameters(self, mocker):
         """Test get() with query parameters."""
@@ -314,14 +390,19 @@ class TestGet:
 
         with pytest.raises(SnapdAPIError, match="Connection failed"):
             device.interfaces[SnapdAPIClient].get("snaps")
+        assert device.run.call_count == len(SNAPD_RETRY_DELAYS) + 1
 
-    def test_get_no_response_no_stderr(self, mocker):
+    @pytest.mark.parametrize("exit_code", [0, 1])
+    def test_get_no_response_no_stderr(self, mocker, exit_code):
         """Test get() when there's no response and no stderr."""
         device = TrivialDevice(interfaces=[SnapdAPIClient()])
-        device.run = mocker.Mock(return_value=Result(stdout="", stderr="", exited=1))
+        device.run = mocker.Mock(
+            return_value=Result(stdout="", stderr="", exited=exit_code)
+        )
 
         with pytest.raises(SnapdAPIError, match="No response"):
             device.interfaces[SnapdAPIClient].get("snaps")
+        assert device.run.call_count == len(SNAPD_RETRY_DELAYS) + 1
 
     def test_get_non_200_response(self, mocker):
         """Test get() with a non-200 status code."""
@@ -331,6 +412,7 @@ class TestGet:
 
         with pytest.raises(SnapdAPIError, match="Response.*404.*Not Found"):
             device.interfaces[SnapdAPIClient].get("snaps/nonexistent")
+        device.run.assert_called_once()
 
     def test_get_non_200_response_no_reason(self, mocker):
         """Test get() with a non-200 status code without reason phrase."""
@@ -351,6 +433,7 @@ class TestGet:
 
         with pytest.raises(SnapdAPIError, match="Unable to parse content type"):
             device.interfaces[SnapdAPIClient].get("snaps")
+        device.run.assert_called_once()
 
     def test_get_chunked_response(self, mocker):
         """Test get() with a chunked transfer-encoded response."""
