@@ -4,14 +4,25 @@ Reference: https://snapcraft.io/docs/snapd-api
 """
 
 import json
+import logging
 import re
 from contextlib import suppress
 from io import StringIO
+from time import sleep
 from urllib.parse import urlencode
 
 import yaml
+from invoke.exceptions import Failure, ThreadException
+from paramiko.ssh_exception import SSHException
 
 from toolbox.interfaces import DeviceInterface
+
+logger = logging.getLogger(__name__)
+
+# Bound both each socket request and the total number of attempts. Slow devices
+# can take a while to settle after snap changes or interface connections.
+SNAPD_REQUEST_TIMEOUT = 30
+SNAPD_RETRY_DELAYS = (2, 4, 8, 16, 30)
 
 
 class SnapdAPIError(Exception):
@@ -116,20 +127,52 @@ class SnapdAPIClient(DeviceInterface):
             ) from error
 
     def get(
-        self, endpoint: str, params: dict | None = None, timeout: int | None = None
+        self,
+        endpoint: str,
+        params: dict | None = None,
+        timeout: int | None = None,
+        *,
+        retry_delays: tuple[int, ...] = SNAPD_RETRY_DELAYS,
     ) -> dict:
-        """Make a GET request to a snapd API endpoint and return the result."""
+        """Make a GET request to snapd, retrying transient transport failures.
+
+        ``timeout`` is the per-attempt timeout, not a deadline for all retries.
+        Pass an empty ``retry_delays`` when the caller already retries. HTTP and
+        parsing errors are reported immediately rather than retried.
+        """
         url = self.create_get_request_url(endpoint, params)
         request = self.create_get_request(url)
-        response = self.device.run(
-            ["nc", "-q", "1", "-U", "/run/snapd.socket"],
-            in_stream=StringIO(request),
-            echo_stdin=False,
-            hide=True,
-            timeout=timeout,
-        )
-        if not response.stdout:
-            raise SnapdAPIError(response.stderr if response.stderr else "No response")
+        for attempt in range(len(retry_delays) + 1):
+            try:
+                response = self.device.run(
+                    ["nc", "-q", "1", "-U", "/run/snapd.socket"],
+                    # The previous attempt may have consumed its input stream.
+                    in_stream=StringIO(request),
+                    echo_stdin=False,
+                    hide=True,
+                    timeout=timeout if timeout is not None else SNAPD_REQUEST_TIMEOUT,
+                )
+                if response.ok and response.stdout:
+                    break
+                error = response.stderr or (
+                    f"Command failed with exit code {response.exited}"
+                    if response.stdout
+                    else "No response"
+                )
+            except (Failure, ThreadException, SSHException, OSError, EOFError) as exc:
+                error = str(exc) or type(exc).__name__
+
+            if attempt == len(retry_delays):
+                raise SnapdAPIError(error)
+            delay = retry_delays[attempt]
+            logger.warning(
+                "Snapd request %s failed: %s; retrying in %s seconds",
+                url,
+                error,
+                delay,
+            )
+            sleep(delay)
+
         try:
             header, body = self.parse(response.stdout)
         except ValueError as e:

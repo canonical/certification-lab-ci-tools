@@ -81,7 +81,7 @@ class TestSnapGets:
 
         assert result == expected_result
         mock_get.assert_called_once_with(
-            endpoint="changes", params={"select": "all"}, timeout=30
+            endpoint="changes", params={"select": "all"}, timeout=30, retry_delays=()
         )
 
     def test_get_change(self, mocker):
@@ -107,6 +107,40 @@ class TestSnapGets:
 
 class TestCheckSnapChangesComplete:
     """Tests for SnapInterface.check_snap_changes_complete() method."""
+
+    def test_change_polling_does_not_nest_snapd_retries(self, mocker):
+        device = TrivialDevice(
+            interfaces=[
+                SnapdAPIClient(),
+                SnapInterface(),
+                RebootInterface(),
+                SystemStatusInterface(),
+            ]
+        )
+        device.run = mocker.Mock(
+            side_effect=[
+                Result(stdout="", stderr="socket busy", exited=1),
+                Result(
+                    stdout="HTTP/1.1 200 OK\nContent-Type: application/json\n\n"
+                    '{"result": []}',
+                    exited=0,
+                ),
+            ]
+        )
+        mocker.patch.object(
+            device.interfaces[RebootInterface], "is_reboot_required", return_value=False
+        )
+        snapd_sleep = mocker.patch("toolbox.interfaces.snapd.sleep")
+        poll_sleep = mocker.patch("toolbox.retries.sleep")
+
+        result = device.interfaces[SnapInterface].wait_for_snap_changes(
+            policy=Linear(times=1, delay=10)
+        )
+
+        assert result
+        assert device.run.call_count == 2
+        snapd_sleep.assert_not_called()
+        poll_sleep.assert_called_once_with(10)
 
     @pytest.mark.parametrize(
         "changes,expected_result,expected_message",
